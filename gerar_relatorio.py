@@ -105,6 +105,8 @@ class GraficoBarras(Flowable):
 
 
 def gerar(entrada, saida):
+    equipe = os.environ.get("EQUIPE") or "MANUTENÇÃO - BAIXADA 2"
+    baixada = equipe.split(" - ")[-1].title()
     total, resumo = analisar(entrada)
     data_ref = data_do_arquivo(entrada)
     ordenado = sorted(resumo.items(), key=lambda item: (-item[1], item[0].casefold()))
@@ -125,7 +127,7 @@ def gerar(entrada, saida):
     styles.add(ParagraphStyle(name="PequenoRel", parent=styles["Normal"], fontSize=8, leading=11, textColor=CINZA))
     story = [
         Paragraph("RELATÓRIO DIÁRIO", styles["TituloRel"]),
-        Paragraph("Manutenção | Eletromecânica — Baixada 2", styles["SubRel"]),
+        Paragraph(f"Manutenção | Eletromecânica — {baixada}", styles["SubRel"]),
         HRFlowable(width="100%", thickness=1.2, color=AZUL, spaceAfter=7*mm),
         Paragraph("Data de referência: <b>%s</b>" % data_ref, styles["Normal"]),
         Spacer(1, 5*mm),
@@ -167,7 +169,7 @@ def gerar(entrada, saida):
         canvas.line(18*mm, 13*mm, A4[0]-18*mm, 13*mm)
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(CINZA)
-        canvas.drawString(18*mm, 8*mm, "Relatório automático | Eletromecânica — Baixada 2")
+        canvas.drawString(18*mm, 8*mm, f"Relatório automático | Eletromecânica — {baixada}")
         canvas.drawRightString(A4[0]-18*mm, 8*mm, f"Página {documento.page}")
         canvas.restoreState()
 
