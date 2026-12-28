@@ -1,16 +1,10 @@
 /**
- * AGENDAMENTOS - adicione como um arquivo novo no projeto do Apps Script.
- *
- * Propriedades do script (Configurações do projeto > Propriedades do script):
- *   GITHUB_TOKEN  token com permissão "Actions: Read and write" no repositório
- *   GITHUB_REPO   dono/repositorio
- *   GITHUB_REF    opcional (padrão: main)
- *
- * Depois, rode instalarAgendador() UMA vez pelo editor.
+ * AGENDAMENTOS - arquivo novo no projeto do Apps Script.
+ * Usa REPO, WORKFLOW, EQUIPES, MAX_DIAS, GITHUB_TOKEN e PIN que já existem no Code.gs.
+ * Rode instalarAgendador() UMA vez pelo editor.
  */
 const AG_PREFIXO = 'AG_';
 const AG_FUSO = 'America/Sao_Paulo';
-const AG_WORKFLOW = 'extrai.yml';
 
 function instalarAgendador() {
   ScriptApp.getProjectTriggers()
@@ -20,7 +14,7 @@ function instalarAgendador() {
 }
 
 /**
- * dados = {
+ * Chamadas pela página. dados = {
  *   quando: '2026-12-29T07:30',   // data e hora de início (Brasília)
  *   inicio: '2026-12-01',         // primeiro dia a puxar
  *   fim:    '2026-12-15',         // opcional; vazio = só o dia "inicio"
@@ -28,7 +22,8 @@ function instalarAgendador() {
  *   email:  ''                    // opcional
  * }
  */
-function criarAgendamento(dados) {
+function criarAgendamento(pin, dados) {
+  agExigirPin_(pin);
   const quando = agData_(dados.quando, "yyyy-MM-dd'T'HH:mm", 'Data/hora de início');
   if (quando.getTime() <= Date.now()) throw new Error('Escolha uma data/hora no futuro.');
 
@@ -40,10 +35,17 @@ function criarAgendamento(dados) {
   if (fim > dados.quando.slice(0, 10)) {
     throw new Error('O período termina depois do dia da execução.');
   }
-  if (!dados.equipe) throw new Error('Informe a equipe.');
+  const dias = (Date.parse(fim) - Date.parse(inicio)) / 864e5 + 1;
+  if (dias > MAX_DIAS) throw new Error('Máximo de ' + MAX_DIAS + ' dias por extração.');
+  if (EQUIPES.indexOf(dados.equipe) === -1) throw new Error('Superintendência inválida.');
+  if (dados.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(dados.email)) {
+    throw new Error('E-mail inválido.');
+  }
 
   const ag = {
     id: Utilities.getUuid(),
+    // o doPost só aceita arquivos com request_id de 12 caracteres
+    rid: Utilities.getUuid().replace(/-/g, '').slice(0, 12),
     quando: dados.quando,
     datas: inicio === fim ? inicio : inicio + ':' + fim,
     equipe: dados.equipe,
@@ -55,7 +57,12 @@ function criarAgendamento(dados) {
   return ag;
 }
 
-function listarAgendamentos() {
+function listarAgendamentos(pin) {
+  agExigirPin_(pin);
+  return agTodos_();
+}
+
+function agTodos_() {
   const props = PropertiesService.getScriptProperties().getProperties();
   return Object.keys(props)
     .filter(k => k.indexOf(AG_PREFIXO) === 0)
@@ -63,7 +70,8 @@ function listarAgendamentos() {
     .sort((a, b) => a.quando.localeCompare(b.quando));
 }
 
-function cancelarAgendamento(id) {
+function cancelarAgendamento(pin, id) {
+  agExigirPin_(pin);
   const trava = LockService.getScriptLock();
   trava.waitLock(30000);
   try {
@@ -79,7 +87,7 @@ function executarAgendamentos() {
   if (!trava.tryLock(1000)) return;
   try {
     agLimparAntigos_();
-    const vencido = listarAgendamentos().find(a =>
+    const vencido = agTodos_().find(a =>
       a.status === 'pendente' &&
       agData_(a.quando, "yyyy-MM-dd'T'HH:mm", 'quando').getTime() <= Date.now());
     if (!vencido) return;
@@ -88,12 +96,13 @@ function executarAgendamentos() {
     if (agOcupado_()) return;
 
     try {
-      agGitHub_('/actions/workflows/' + AG_WORKFLOW + '/dispatches', {
+      agGitHub_('/actions/workflows/' + WORKFLOW + '/dispatches', {
         method: 'post',
         contentType: 'application/json',
         payload: JSON.stringify({
-          ref: PropertiesService.getScriptProperties().getProperty('GITHUB_REF') || 'main',
-          inputs: { datas: vencido.datas, equipe: vencido.equipe, email: vencido.email }
+          ref: 'main',
+          inputs: { datas: vencido.datas, equipe: vencido.equipe, email: vencido.email,
+                    request_id: vencido.rid }
         })
       });
       vencido.status = 'disparado';
@@ -108,22 +117,23 @@ function executarAgendamentos() {
 }
 
 function agOcupado_() {
-  const r = agGitHub_('/actions/workflows/' + AG_WORKFLOW + '/runs?per_page=20', { method: 'get' });
+  const r = agGitHub_('/actions/workflows/' + WORKFLOW + '/runs?per_page=20', { method: 'get' });
   return JSON.parse(r.getContentText()).workflow_runs.some(x => x.status !== 'completed');
 }
 
 function agGitHub_(caminho, opcoes) {
-  const p = PropertiesService.getScriptProperties();
-  const token = p.getProperty('GITHUB_TOKEN');
-  const repo = p.getProperty('GITHUB_REPO');
-  if (!token || !repo) throw new Error('Configure GITHUB_TOKEN e GITHUB_REPO.');
+  const token = props_().getProperty('GITHUB_TOKEN');
   opcoes.headers = { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' };
   opcoes.muteHttpExceptions = true;
-  const r = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + caminho, opcoes);
+  const r = UrlFetchApp.fetch('https://api.github.com/repos/' + REPO + caminho, opcoes);
   if (r.getResponseCode() >= 300) {
     throw new Error('GitHub ' + r.getResponseCode() + ': ' + r.getContentText());
   }
   return r;
+}
+
+function agExigirPin_(pin) {
+  if (!pinValido_(pin)) throw new Error('PIN incorreto.');
 }
 
 function agData_(texto, formato, rotulo) {
@@ -138,7 +148,7 @@ function agSalvar_(ag) {
 
 function agLimparAntigos_() {
   const limite = Utilities.formatDate(new Date(Date.now() - 30 * 864e5), AG_FUSO, "yyyy-MM-dd'T'HH:mm");
-  listarAgendamentos()
+  agTodos_()
     .filter(a => a.status !== 'pendente' && a.quando < limite)
     .forEach(a => PropertiesService.getScriptProperties().deleteProperty(AG_PREFIXO + a.id));
 }
