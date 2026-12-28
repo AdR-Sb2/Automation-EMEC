@@ -289,15 +289,89 @@ def selecionar_equipe(page):
         raise RuntimeError("Não consegui selecionar a equipe " + EQUIPE)
 
 
+
 def abrir_equipe(page):
     link = page.locator("a[title='Console de Alocação']").first
+
+    # Aguarda a interface principal carregar
+    page.wait_for_load_state("domcontentloaded")
+    page.wait_for_timeout(3000)
+
+    # Se o Console já estiver disponível, não precisa abrir o menu
     if not link.is_visible():
-        page.get_by_role("button", name="Menu", exact=True).click()
-        page.wait_for_timeout(1000)
-    link.wait_for(state="visible", timeout=30_000)
+        log.info("Console não visível. Procurando botão de navegação...")
+
+        seletores_menu = [
+            "button[aria-label='Menu']",
+            "button[title='Menu']",
+            "[role='button'][aria-label='Menu']",
+            "[role='button'][title='Menu']",
+            "button:has-text('Menu')",
+            "[role='button']:has-text('Menu')"
+        ]
+
+        menu_encontrado = False
+
+        for seletor in seletores_menu:
+            elemento = page.locator(seletor).first
+
+            try:
+                if elemento.count() and elemento.is_visible():
+                    log.info("Menu identificado pelo seletor: %s", seletor)
+                    elemento.click(timeout=5000)
+                    menu_encontrado = True
+                    break
+            except Exception as e:
+                log.warning("Falha no seletor %s: %s", seletor, e)
+
+        if not menu_encontrado:
+            # Registra informações para identificar a interface atual
+            page.screenshot(
+                path=os.path.join(PASTA, "logs", "menu_nao_encontrado.png"),
+                full_page=True
+            )
+
+            elementos = page.locator(
+                "button, [role='button'], a"
+            )
+
+            diagnostico = []
+
+            for i in range(min(elementos.count(), 100)):
+                el = elementos.nth(i)
+
+                try:
+                    if el.is_visible():
+                        diagnostico.append({
+                            "texto": el.inner_text(timeout=1000),
+                            "title": el.get_attribute("title"),
+                            "aria": el.get_attribute("aria-label")
+                        })
+                except Exception:
+                    pass
+
+            log.error("Elementos disponíveis: %s", diagnostico)
+
+            raise RuntimeError(
+                "Não encontrei o menu de navegação do Oracle."
+            )
+
+        page.wait_for_timeout(1500)
+
+    # Aguarda o Console de Alocação aparecer
+    link.wait_for(state="visible", timeout=30000)
+
+    log.info("Console de Alocação identificado.")
+
     link.click()
-    page.wait_for_load_state("networkidle")
+
+    page.wait_for_load_state("domcontentloaded")
+    page.wait_for_timeout(2000)
+
     selecionar_equipe(page)
+
+    log.info("Equipe selecionada e console aberto.")
+
 
 
 def ir_para_dia(page, alvo):
