@@ -291,49 +291,38 @@ def selecionar_equipe(page):
 
 
 
-def abrir_equipe(page):
-    page.wait_for_load_state("domcontentloaded")
-    page.wait_for_timeout(2000)
 
-    # Verifica se já estamos no Console de Alocação
-    console = page.get_by_text(
-        "Console de Alocação",
-        exact=True
+def abrir_equipe(page):
+    log.info("Aguardando Console de Alocação...")
+
+    # Aguarda o cabeçalho real do Console
+    cabecalho = page.locator(
+        "[data-ofsc-role='page-description-text']"
     ).first
 
-    if console.is_visible():
-        log.info(
-            "Console de Alocação já está aberto. "
-            "Não é necessário acessar o menu."
+    try:
+        cabecalho.wait_for(
+            state="visible",
+            timeout=30000
         )
-    else:
-        log.info("Console não identificado. Abrindo navegação...")
+    except PWTimeout:
+        page.screenshot(
+            path=os.path.join(
+                PASTA, "logs", "console_nao_identificado.png"
+            ),
+            full_page=True
+        )
+        raise RuntimeError(
+            "Login concluído, mas o Console de Alocação "
+            "não foi identificado."
+        )
 
-        menu = page.locator(
-            "button[title='Menu do Navegador'], "
-            "[role='button'][aria-label='Menu do Navegador']"
-        ).first
+    log.info("Console de Alocação carregado.")
 
-        menu.wait_for(state="visible", timeout=15000)
-        menu.click()
-
-        page.wait_for_timeout(1500)
-
-        link = page.locator(
-            "a[title='Console de Alocação']"
-        ).first
-
-        link.wait_for(state="visible", timeout=30000)
-        link.click()
-
-        page.wait_for_load_state("domcontentloaded")
-        page.wait_for_timeout(2000)
-
-    log.info("Verificando equipe selecionada...")
-
+    # Seleciona a equipe desejada
     selecionar_equipe(page)
 
-    log.info("Console preparado para extração.")
+    log.info("Console pronto para extração.")
 
 def ir_para_dia(page, alvo):
     # Até 400 cliques: cobre intervalos de vários meses
